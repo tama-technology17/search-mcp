@@ -1,5 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { BlockList } from 'node:net';
 import { JSDOM } from 'jsdom';
 import { Readability } from '@mozilla/readability';
 import TurndownService from 'turndown';
@@ -191,16 +193,21 @@ function buildServer() {
   return server;
 }
 
-function validatePublicUrl(raw: string): URL {
+const blocked = new BlockList();
+for (const [net, bits] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.168.0.0',16],['198.18.0.0',15],['224.0.0.0',3]] as const) blocked.addSubnet(net, bits, 'ipv4');
+for (const [net, bits] of [['::',127],['fc00::',7],['fe80::',10],['ff00::',8]] as const) blocked.addSubnet(net, bits, 'ipv6');
+
+async function validatePublicUrl(raw: string): Promise<URL> {
   const url = new URL(raw);
   if (!['http:','https:'].includes(url.protocol)) throw new Error('Hanya URL HTTP/HTTPS yang diizinkan.');
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) throw new Error('URL ke jaringan lokal/private diblokir.');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  const addresses = await lookup(host, { all: true });
+  if (addresses.some(a => blocked.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))) throw new Error('URL ke jaringan lokal/private diblokir.');
   return url;
 }
 async function getHtml(raw: string) {
-  let current = validatePublicUrl(raw);
-  let response: Response | undefined;
+  let current = await validatePublicUrl(raw);
+  let response: globalThis.Response | undefined;
   // Handle redirects manually so every redirect target is validated before it is fetched.
   for (let hop = 0; hop <= 5; hop++) {
     response = await fetch(current, { headers:{'User-Agent':USER_AGENT,'Accept':'text/html,application/xhtml+xml'}, redirect:'manual', signal:AbortSignal.timeout(TIMEOUT) });
@@ -208,7 +215,7 @@ async function getHtml(raw: string) {
       const location = response.headers.get('location');
       if (!location) throw new Error('Redirect tanpa Location header.');
       if (hop === 5) throw new Error('Terlalu banyak redirect.');
-      current = validatePublicUrl(new URL(location, current).href);
+      current = await validatePublicUrl(new URL(location, current).href);
       continue;
     }
     break;
