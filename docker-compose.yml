@@ -1,0 +1,14 @@
+services:
+  tama-searxng-mcp:
+    build: .
+    container_name: tama-searxng-mcp
+    restart: unless-stopped
+    environment:
+      SEARXNG_BASE_URL: ${SEARXNG_BASE_URL:-https://search.zyrn.web.id}
+      PORT: 3000
+      HOST: 0.0.0.0
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-20000}
+      MAX_RESULTS: ${MAX_RESULTS:-20}
+    expose:
+      - "3000"
